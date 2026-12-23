@@ -766,22 +766,25 @@ def check_endpoint(
             reported_builder = audit_json.get("builderAddress")
             reported_status = audit_json.get("builderStatus")
             std_bps = audit_json.get("standardBuilderBps") or {}
-            if audit_json.get("kolSharePct") != 40:
-                gaps.append(f"AUDIT_KOL_SHARE_MISMATCH: expected 40, got {audit_json.get('kolSharePct')}")
             if audit_json.get("makerAloBps") != 0:
                 gaps.append(f"AUDIT_MAKER_ALO_BPS_MISMATCH: expected 0, got {audit_json.get('makerAloBps')}")
             if audit_json.get("takerPromoCapUsd") != 5000:
                 gaps.append(f"AUDIT_TAKER_PROMO_CAP_MISMATCH: expected 5000, got {audit_json.get('takerPromoCapUsd')}")
-            if audit_json.get("takerBuilderBps") != 1.5:
-                gaps.append(f"AUDIT_TAKER_BPS_MISMATCH: expected 1.5, got {audit_json.get('takerBuilderBps')}")
-            if audit_json.get("takerBuilderTenthsBps") != 15:
-                gaps.append(f"AUDIT_TAKER_TENTHS_BPS_MISMATCH: expected 15, got {audit_json.get('takerBuilderTenthsBps')}")
-            if audit_json.get("maxFeeRatePct") != "0.015%":
-                gaps.append(f"AUDIT_MAX_FEE_RATE_MISMATCH: expected '0.015%', got {audit_json.get('maxFeeRatePct')!r}")
+            if audit_json.get("takerBuilderBps") != 2.0:
+                gaps.append(f"AUDIT_TAKER_BPS_MISMATCH: expected 2.0, got {audit_json.get('takerBuilderBps')}")
+            if audit_json.get("takerBuilderTenthsBps") != 20:
+                gaps.append(f"AUDIT_TAKER_TENTHS_BPS_MISMATCH: expected 20, got {audit_json.get('takerBuilderTenthsBps')}")
+            if audit_json.get("maxFeeRatePct") != "0.02%":
+                gaps.append(f"AUDIT_MAX_FEE_RATE_MISMATCH: expected '0.02%', got {audit_json.get('maxFeeRatePct')!r}")
             if "first50kPromoBps" in audit_json:
                 gaps.append("AUDIT_STALE_50K_FIELD: legacy first50kPromoBps still present in /api/audit")
-            if std_bps and (std_bps.get("maker") != 0 or std_bps.get("taker") != 1.5):
-                gaps.append(f"AUDIT_STANDARD_BPS_MISMATCH: expected maker=0,taker=1.5, got {std_bps}")
+            if audit_json.get("maxFeeRatePct") == "0.015%" or audit_json.get("takerBuilderBps") == 1.5:
+                gaps.append("AUDIT_STALE_V2_FEE_FIELD: stale 1.5 bps / 0.015% still present in /api/audit")
+            if std_bps and (std_bps.get("maker") != 0 or std_bps.get("taker") != 2.0):
+                gaps.append(f"AUDIT_STANDARD_BPS_MISMATCH: expected maker=0,taker=2.0, got {std_bps}")
+            kol_sig_pct = audit_json.get("kolSignalSharePct", audit_json.get("kolSharePct"))
+            if kol_sig_pct != 60:
+                gaps.append(f"AUDIT_KOL_SIGNAL_SHARE_MISMATCH: expected 60, got {kol_sig_pct}")
             if builder and reported_builder and reported_builder.lower() != builder.lower():
                 gaps.append(
                     f"AUDIT_BUILDER_MISMATCH: --builder={builder} but /api/audit reports {reported_builder}"
@@ -800,8 +803,42 @@ def check_endpoint(
                 "taker_builder_tenths_bps": audit_json.get("takerBuilderTenthsBps"),
                 "max_fee_rate_pct": audit_json.get("maxFeeRatePct"),
                 "standard_builder_bps": std_bps,
-                "kol_share_pct": audit_json.get("kolSharePct"),
+                "kol_signal_share_pct": kol_sig_pct,
+                "tv_webhook_ips": audit_json.get("tvWebhookIps"),
+                "v3_stop_loss_deadline_utc": audit_json.get("v3StopLossDeadlineUtc"),
             }
+
+        # Check v3 /api/markets/all (Core + all 10 HIP-3 DEXs)
+        mkts_all_resp = http_request(f"{base}/api/markets/all", headers={"Accept": "application/json"})
+        save_artifact(
+            out_dir,
+            "raw/endpoint/api_markets_all.json",
+            mkts_all_resp["body"],
+            manifest_entries,
+            source_url=mkts_all_resp["url"],
+            http_status=mkts_all_resp["status"],
+            fetched_at_utc=mkts_all_resp["fetched_at_utc"],
+        )
+        if mkts_all_resp["status"] != 200:
+            gaps.append(f"MARKETS_ALL_API_FAIL: /api/markets/all returned HTTP {mkts_all_resp['status']}")
+            results["markets_all"] = {"http_status": mkts_all_resp["status"], "valid": False}
+        else:
+            try:
+                ma_json = json.loads(mkts_all_resp["body"].decode("utf-8"))
+                dex_list = ma_json.get("dexs") or ma_json.get("dexes") or []
+                total_assets = ma_json.get("totalMarkets") or len(ma_json.get("markets") or [])
+                results["markets_all"] = {"http_status": 200, "dex_count": len(dex_list), "total_markets": total_assets}
+                if len(dex_list) < 11 and total_assets < 200:
+                    gaps.append(f"MARKETS_ALL_INCOMPLETE: dex_count={len(dex_list)}, total_markets={total_assets}")
+            except Exception as exc:  # noqa: BLE001
+                gaps.append(f"MARKETS_ALL_INVALID_JSON: {exc}")
+                results["markets_all"] = {"http_status": 200, "valid": False}
+
+        # Check /api/webhooks management endpoint (must NOT be 500/unprotected)
+        wh_mgmt = http_request(f"{base}/api/webhooks", headers={"Accept": "application/json"})
+        results["webhooks_mgmt"] = {"http_status": wh_mgmt["status"]}
+        if wh_mgmt["status"] not in (400, 401, 403, 200):
+            gaps.append(f"WEBHOOKS_MGMT_UNEXPECTED_STATUS: /api/webhooks returned HTTP {wh_mgmt['status']}")
 
         # Check served /verify_afterbell.py integrity if accessible
         script_resp = http_request(f"{base}/verify_afterbell.py", headers={"Accept": "text/plain"})
@@ -815,6 +852,25 @@ def check_endpoint(
             }
         else:
             results["hosted_verifier"] = {"http_status": script_resp["status"], "present": False}
+
+    # Check server-to-server webhook receiver with invalid token (ALWAYS 404, even from geo-blocked IPs!)
+    wh_bad = http_request(
+        f"{base}/api/webhook/invalid_v3_probe_00000000",
+        method="POST",
+        body=b'{"action":"buy","coin":"BTC","sizeUsd":10}',
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+    )
+    results["webhook_invalid_token_probe"] = {"http_status": wh_bad["status"]}
+    if wh_bad["status"] != 404:
+        gaps.append(
+            f"WEBHOOK_INVALID_TOKEN_NOT_404: POST /api/webhook/invalid... returned HTTP {wh_bad['status']} (expected 404)"
+        )
+
+    if geo_resp["status"] == 451:
+        wh_mgmt_451 = http_request(f"{base}/api/webhooks", headers={"Accept": "application/json"})
+        results["webhooks_mgmt_451_check"] = {"http_status": wh_mgmt_451["status"]}
+        if wh_mgmt_451["status"] != 451:
+            gaps.append(f"GEO_FENCE_LEAK: /api/geo returned 451 but /api/webhooks returned {wh_mgmt_451['status']}")
 
     results["gaps"] = gaps
     return results
@@ -831,7 +887,8 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     parser.add_argument("--approved-wallets", default="", help="Comma-separated external wallet addresses to check maxBuilderFee.")
     parser.add_argument("--out-dir", default="./afterbell_audit_out", help="Directory for raw evidence & SHA-256 manifest.")
     parser.add_argument("--min-balance", type=float, default=100.0, help="Minimum builder Perps accountValue USDC (default: 100).")
-    parser.add_argument("--min-approvals", type=int, default=5, help="Minimum approved external wallets (default: 5).")
+    parser.add_argument("--min-approvals", type=int, default=10, help="Minimum approved external wallets for v3 7d stop-loss (default: 10).")
+    parser.add_argument("--min-net-fees", type=float, default=100.0, help="Minimum net non-wash builder_fills fees USDC for v3 7d stop-loss (default: 100.0).")
     parser.add_argument("--min-unique-wallets", type=int, default=3, help="Minimum unique external filling wallets (default: 3).")
     return parser.parse_args(argv)
 
@@ -1109,7 +1166,8 @@ def main(argv: List[str]) -> int:
         )
         net_fee = safe_decimal(analysis["net_non_wash_builder_fee_usdc"])
         clean_wallets_n = analysis["clean_external_wallet_count"]
-        pass_fills_fee = (not lz4_error_seen) and (net_fee > 0)
+        min_fees_dec = Decimal(str(args.min_net_fees))
+        pass_fills_fee = (not lz4_error_seen) and (net_fee >= min_fees_dec) and (net_fee > 0)
         pass_unique_wallets = (not lz4_error_seen) and (clean_wallets_n >= args.min_unique_wallets)
 
         fills_summary = {
@@ -1120,14 +1178,22 @@ def main(argv: List[str]) -> int:
             "fill_id_count": len(analysis["fill_ids"]),
             "fill_ids_sample": analysis["fill_ids"][:20],
         }
-        checks["builder_fills_net_fee"] = {"pass": pass_fills_fee, "net_non_wash_builder_fee_usdc": str(net_fee)}
+        checks["builder_fills_net_fee"] = {
+            "pass": pass_fills_fee,
+            "net_non_wash_builder_fee_usdc": str(net_fee),
+            "required_min_usdc": str(min_fees_dec),
+        }
         checks["builder_fills_unique_wallets"] = {
             "pass": pass_unique_wallets,
             "clean_external_wallets": clean_wallets_n,
             "required": args.min_unique_wallets,
         }
         if net_fee <= 0:
-            gaps.append(f"ZERO_NET_BUILDER_FEES: net non-wash builder_fills fee={net_fee} USDC (required > 0)")
+            gaps.append(f"ZERO_NET_BUILDER_FEES: net non-wash builder_fills fee={net_fee} USDC (required >= {min_fees_dec} USDC)")
+        elif net_fee < min_fees_dec:
+            gaps.append(
+                f"BELOW_STOP_LOSS_FEE_TARGET: net non-wash builder_fills fee={net_fee} USDC < {min_fees_dec} USDC (7d stop-loss 2026-12-30T18:30Z)"
+            )
         if clean_wallets_n < args.min_unique_wallets:
             gaps.append(
                 f"INSUFFICIENT_UNIQUE_WALLETS: {clean_wallets_n}/{args.min_unique_wallets} clean external filling wallets"
@@ -1150,10 +1216,21 @@ def main(argv: List[str]) -> int:
     finished_utc = utc_now_iso()
 
     report = {
-        "schema": "afterbell.verify.v1",
+        "schema": "afterbell.verify.v3",
         "verdict": "PASS" if overall_pass else "FAIL",
         "started_at_utc": started_utc,
         "finished_at_utc": finished_utc,
+        "stop_loss_tracker": {
+            "deadline_utc": "2026-12-30T18:30:00Z",
+            "required_approvals": args.min_approvals,
+            "actual_approvals": approvals_summary.get("approved_external_wallets", 0),
+            "required_net_fees_usdc": str(Decimal(str(args.min_net_fees))),
+            "actual_net_fees_usdc": str(fills_summary.get("net_non_wash_builder_fee_usdc", "0")),
+            "met": bool(
+                checks["max_builder_fee_approvals"].get("pass")
+                and checks["builder_fills_net_fee"].get("pass")
+            ),
+        },
         "verifier_script_sha256": sha256_bytes(self_path.read_bytes()) if self_path.is_file() else None,
         "params": {
             "builder": builder_lower or None,
@@ -1163,6 +1240,7 @@ def main(argv: List[str]) -> int:
             "approved_wallets_count": len(wallets),
             "min_balance_usdc": args.min_balance,
             "min_approvals": args.min_approvals,
+            "min_net_fees_usdc": args.min_net_fees,
             "min_unique_wallets": args.min_unique_wallets,
         },
         "lz4_backend": lz4_info,

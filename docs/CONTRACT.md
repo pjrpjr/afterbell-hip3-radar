@@ -1,7 +1,7 @@
-# AfterBell — Technical Protocol & Compliance Contract (`CONTRACT.md`)
+# AfterBell v3 — Technical Protocol & Compliance Contract (`CONTRACT.md`)
 
-> **Single Source of Truth** for `@edge` (`worker/`), `@ui` (`frontend/`), `@verifier` (`verifier/`), and `@growth` (`growth/`).
-> Every protocol field, count, fee formula, signing vector, CSV column, and holiday timestamp below was verified directly against live **Hyperliquid Mainnet** APIs, official SDK source (`hyperliquid-dex/hyperliquid-python-sdk` & `@nktkas/hyperliquid`), live `stats-data.hyperliquid.xyz` LZ4 fills, and official exchange calendars on **2026-12-23 UTC**.
+> **Single Source of Truth (v3: TradingView Webhook + Holiday/Oracle-Freeze Auto-Guard → Hyperliquid Full-Market Execution + 60/40 KOL Signal Direct)** for `@edge` (`worker/`), `@ui` (`frontend/`), `@verifier` (`verifier/`), and `@growth` (`growth/`).
+> Every protocol field, count, fee formula, signing vector, CSV column, and holiday timestamp below was verified directly against live **Hyperliquid Mainnet & Testnet** APIs, official SDK source (`hyperliquid-dex/hyperliquid-python-sdk` & `@nktkas/hyperliquid`), live `stats-data.hyperliquid.xyz` LZ4 fills, TradingView webhook docs, and official exchange calendars (**2026-12-23..24 UTC**).
 
 - **Companion ticker registry**: [`xyz_ticker_map.json`](./xyz_ticker_map.json) — all 159 `xyz:*` contracts mapped from live `perpDexs` + `metaAndAssetCtxs(dex="xyz")` + `perpCategories` + `perpAnnotation`.
 - **Snapshot UTC**: `2026-12-23T14:22Z..14:30Z` (read-only public endpoints, zero keys, zero spend).
@@ -24,22 +24,24 @@ Queried via `POST https://api.hyperliquid.xyz/info` `{"type":"perpDexs"}` (11 en
 | `perpDexLimits` | `totalOiCap: $10,000,000,000`, `oiSzCapPerPerp: $20,000,000,000`, `maxTransferNtl: $3,000,000,000` (154 per-coin caps) |
 | `totalNetDeposit` (`perpDexStatus`) | `$1,082,842,336.69` |
 
-### 1.2 Exact HIP-3 Asset ID Formula
+### 1.2 Exact Dynamic Multi-DEX & HIP-3 Asset ID Formula (Mainnet & Testnet)
 Confirmed in `hyperliquid-python-sdk` (`hyperliquid/info.py`, `110000 + i * 10000` over `perp_dexs()[1:]`), equivalent to:
 
 ```text
-assetId = 100000 + (perp_dex_index * 10000) + index_in_meta
+// Native Core Perps (perpDexs[0] === null):
+assetId = index_in_core_meta
+
+// HIP-3 Builder-Deployed Perps (perp_dex_index >= 1):
+assetId = 100000 + (perp_dex_index * 10000) + index_in_dex_meta
 ```
 
-For `dex="xyz"` (`perp_dex_index = 1`):
+> **CRITICAL V3 RULE — NEVER hardcode `perp_dex_index` or Core `assetId`!** Always resolve dynamically via `POST /info {"type":"perpDexs"}` + `POST /info {"type":"meta","dex": dexName}` (verified live `2026-12-23T18:33Z`):
+> - **Mainnet `perpDexs` (`11` entries)**: `[null, "xyz", "flx", "vntl", "hyna", "km", "abcd", "cash", "para", "mkts", "io"]`. Core meta has `235` assets (`BTC=0`, `ETH=1`, `ATOM=2`, `MATIC=3`, `DYDX=4`); `xyz` is index **`1`** (`110000..110158`).
+> - **Testnet `perpDexs` (`299` entries)**: `xyz` is index **`65`** (`750000 + index_in_meta`), NOT `1`! Core meta has `213` assets (`SOL=0`, `APT=1`, `ATOM=2`, **`BTC=3`**, `ETH=4`) — `BTC` is NOT index `0` on Testnet!
 
-```text
-assetId = 110000 + index_in_meta   // range: 110000..110158
-```
+Mainnet `xyz` examples: `xyz:XYZ100` → `110000`, `xyz:TSLA` → `110001`, `xyz:NVDA` → `110002`, `xyz:GOLD` → `110003`, `xyz:SKHX` → `110022`, `xyz:SMSN` → `110034`, `xyz:SP500` → `110052`, `xyz:ANT` → `110138`, `xyz:VXX` → `110158`.
 
-Examples: `xyz:XYZ100` → `110000`, `xyz:TSLA` → `110001`, `xyz:NVDA` → `110002`, `xyz:GOLD` → `110003`, `xyz:SKHX` → `110022`, `xyz:SMSN` → `110034`, `xyz:SP500` → `110052`, `xyz:ANT` → `110138`, `xyz:VXX` → `110158`.
-
-*(Spot assets occupy `10000..109999`; native perps occupy `0..9999`; HIP-3 perps start at `110000`.)*
+*(Native perps occupy `0..9999`; spot assets occupy `10000..109999`; HIP-3 perps start at `110000`.)*
 
 ### 1.3 Live `metaAndAssetCtxs(dex="xyz")` Counts & Snapshot Metrics
 - **Total contracts**: `159` (**`140` active**, **`19` delisted**)
@@ -70,12 +72,20 @@ effectiveMakerBps = nativeMakerBps * scaleFactor * growthModeMult
 
 With live `s = 1.0` across all 159 `xyz` markets (`scaleFactor = 2.0`, `deployerShare = 50%` Hyperliquid / `50%` trade.xyz):
 
-| Market Mode | Count | Base Taker Fee | Base Maker Fee | AfterBell Builder Fee (Maker `Alo` / Taker after `$5k` promo) |
+| Market Mode | Count | Base Taker Fee | Base Maker Fee | AfterBell v3 Builder Fee (Personal Track) |
 |---|---|---|---|---|
-| **Growth Mode (`enabled`)** | **148 / 159** (`134` active) | **0.9 bps (`0.009%`)** | **0.3 bps (`0.003%`)** | **`+0.0 bps` maker (`Alo`) / `+1.5 bps` taker (`f=15`)** |
-| **Standard (Growth Mode off)** | **11 / 159** (`6` active) | **9.0 bps (`0.09%`)** | **3.0 bps (`0.03%`)** | **`+0.0 bps` maker (`Alo`) / `+1.5 bps` taker (`f=15`)** |
+| **Growth Mode (`enabled`)** | **148 / 159** (`134` active) | **0.9 bps (`0.009%`)** | **0.3 bps (`0.003%`)** | **`+0.0 bps` maker (`Alo`) / `+2.0 bps` taker (`f=20`) after `$5k`** |
+| **Standard (Growth Mode off)** | **11 / 159** (`6` active) | **9.0 bps (`0.09%`)** | **3.0 bps (`0.03%`)** | **`+0.0 bps` maker (`Alo`) / `+2.0 bps` taker (`f=20`) after `$5k`** |
 
-> **Transparency rule**: AfterBell Builder Code is **`0.0 bps` forever on Maker (`Alo` Post-Only)** orders (`builder` field omitted / `f=0` guaranteed on-chain), **`0.0 bps` on the first `$5,000` cumulative volume per user wallet** for Taker/Crossing orders (`Market`, `Ioc`, `Gtc`), and **`1.5 bps` (`f=15`, `0.015%`)** thereafter (40% cheaper than Borsa's `2.5 bps`, never exceeding user's signed `ApproveBuilderFee` ceiling of `"0.015%"`). **Honest `Gtc` disclosure**: `Gtc` limit orders may cross the book and execute as taker; only `Alo` (Post-Only) guarantees `0.0 bps` maker on-chain. **KOL Revenue Share**: `40%` of net collected builder fees (reconciled strictly from public `builder_fills` CSV). HIP-3 exchange/deployer base fees are charged directly by Hyperliquid and are **always displayed separately**. User VIP/staking/referral discounts reduce the base fee component on-chain.
+> **v3 Dual-Track Honest Fee Schedule**:
+> - **Personal Self-Use Track**:
+>   - **Maker (`Alo` Post-Only)**: **`0.0 bps` forever** (`builder` field omitted / `f=0` guaranteed on-chain).
+>   - **Taker / Crossing (`Market`, `Ioc`, `Gtc`)**: **`0.0 bps` on first `$5,000` cumulative volume per user wallet**, **`2.0 bps` (`f=20`, `0.02%`)** thereafter. `ApproveBuilderFee` `maxFeeRate`: **`"0.02%"`**.
+>   - **Honest `Gtc` disclosure**: `Gtc` limit orders may cross the book and execute as taker; only `Alo` (Post-Only) guarantees `0.0 bps` maker on-chain.
+> - **KOL Signal Direct Track (`?ref=<kol>&bps=<2..6>`)**:
+>   - User explicitly signs `ApproveBuilderFee` at **`2–6 bps` (`"0.02%"`–`"0.06%"`, `f = bps * 10`)** and binds **their own** webhook URL to **their own** TradingView Alert (**zero 1-to-N server fan-out!**). `Alo` orders continue to omit `builder` (`0.0 bps`).
+>   - **Revenue Share**: net collected builder fees split **`60% KOL / 40% AfterBell`** (reconciled strictly from public `builder_fills` CSV).
+> - **Separate Base Fee Disclosure**: Hyperliquid native & HIP-3 deployer base fees are charged directly by Hyperliquid and are **always displayed separately**. User VIP/staking/referral discounts reduce the base fee component on-chain.
 > Note: Under Growth Mode, maker rebates, tier volume contribution, and rate-limit credits are also scaled by `0.1×` (≥90% reduction).
 
 ### 1.5 Tick & Lot Size Precision Rules
@@ -115,7 +125,7 @@ Verified byte-for-byte against `hyperliquid-python-sdk/hyperliquid/utils/signing
   "primaryType": "HyperliquidTransaction:ApproveBuilderFee",
   "message": {
     "hyperliquidChain": "Mainnet",
-    "maxFeeRate": "0.015%",
+    "maxFeeRate": "0.02%",
     "builder": "0x<40-char-lowercase-hex>",
     "nonce": 1798035753000
   }
@@ -128,7 +138,7 @@ Verified byte-for-byte against `hyperliquid-python-sdk/hyperliquid/utils/signing
    - `action.signatureChainId` is a **lowercase hex string** (e.g. `"0xa4b1"` for Arbitrum One `42161`; Python SDK defaults to `"0x66eee"` Arbitrum Sepolia `421614` because Hyperliquid accepts any EVM chain ID for signing).
    - `domain.chainId` MUST equal the **integer** `parseInt(action.signatureChainId, 16)`.
    - **Browser wallet gotcha (MetaMask/Rabby)**: Browser wallets reject `eth_signTypedData_v4` if `domain.chainId` does not match the wallet's currently active chain! Follow `@nktkas/hyperliquid`: read the wallet's active `eth_chainId` (e.g. `"0xa4b1"`, `"0x1"`, etc.) and use that exact hex string for `signatureChainId` and its integer for `domain.chainId`.
-3. **`maxFeeRate` percentage format**: string ending in `%`. `"0.015%"` = `1.5 bps` (`0.00015` = `f: 15` tenths of a bp — AfterBell's hard on-chain ceiling). Hard protocol ceilings: `"0.1%"` (perps, `f <= 100`), `"1%"` (spot, `f <= 1000`).
+3. **`maxFeeRate` percentage format**: string ending in `%`. Personal self-use: **`"0.02%"`** (`2.0 bps`, `f: 20`). KOL Signal Direct (`?ref=<kol>&bps=<2..6>`): **`"0.02%"`–`"0.06%"`** (`2–6 bps`, `f: 20..60`). Hard protocol ceilings: `"0.1%"` (perps, `f <= 100`), `"1%"` (spot, `f <= 1000`).
 4. **`builder` address**: MUST be **lowercase** `0x...` (`42` chars). Never sign with zero (`0x0000...`) or placeholder addresses (`0xdead...`, `0x1111...`, `0x1234...`).
 5. **Main wallet only**: Agent/API wallets CANNOT execute `approveBuilderFee` (rejected by Hyperliquid L1).
 6. **Outer POST body** to `POST https://api.hyperliquid.xyz/exchange`:
@@ -138,7 +148,7 @@ Verified byte-for-byte against `hyperliquid-python-sdk/hyperliquid/utils/signing
     "type": "approveBuilderFee",
     "signatureChainId": "0xa4b1",
     "hyperliquidChain": "Mainnet",
-    "maxFeeRate": "0.015%",
+    "maxFeeRate": "0.02%",
     "builder": "0x<lowercase>",
     "nonce": 1798035753000
   },
@@ -156,13 +166,14 @@ Verified byte-for-byte against `hyperliquid-python-sdk` (`signing.py`, `exchange
 
 ### 3.1 Order `builder` Object
 ```json
-"builder": { "b": "0x<40-char-lowercase-hex>", "f": 15 }
+"builder": { "b": "0x<40-char-lowercase-hex>", "f": 20 }
 ```
 - `b`: builder address (**strictly lowercase**).
 - `f`: **integer tenths of a basis point** (decibps):
   - `1` = `0.1 bps` = `0.001%`
-  - `15` = `1.5 bps` = `0.015%` (AfterBell taker / crossing orders `Market`/`Ioc`/`Gtc` after `$5,000` cumulative volume)
-  - `0` = **OMIT the `builder` key completely** (AfterBell `Alo` Post-Only maker orders forever, AND all orders under `$5,000` cumulative volume; do NOT send `{"b": ..., "f": 0}` and do NOT attach `0x0000...` when `pending_activation`!).
+  - `20` = `2.0 bps` = `0.02%` (AfterBell personal taker / crossing orders `Market`/`Ioc`/`Gtc` after `$5,000` cumulative volume)
+  - `20..60` = `2.0–6.0 bps` = `0.02%–0.06%` (AfterBell KOL Signal Direct `?ref=<kol>&bps=<2..6>`, `f = bps * 10`, split `60% KOL / 40% AfterBell`)
+  - `0` = **OMIT the `builder` key completely** (AfterBell `Alo` Post-Only maker orders forever, AND personal orders under `$5,000` cumulative volume; do NOT send `{"b": ..., "f": 0}` and do NOT attach `0x0000...` when `pending_activation`!).
   - Hard protocol max: `100` (`0.1%`) perps, `1000` (`1.0%`) spot.
 
 ### 3.2 CRITICAL: Exact Msgpack Key Ordering (INSERTION ORDER, NOT ALPHABETICAL!)
@@ -271,7 +282,7 @@ All monetary values are decimal strings denominated in **USDC** (USD).
 
 ### 4.2 `maxBuilderFee` Info Endpoint
 `POST https://api.hyperliquid.xyz/info` `{"type":"maxBuilderFee","user":"0x...","builder":"0x..."}`
-- Returns a **bare JSON integer** in **tenths of a basis point** (`0` = not approved; `15` = `"0.015%"` = `1.5 bps`; `100` = `"0.1%"`).
+- Returns a **bare JSON integer** in **tenths of a basis point** (`0` = not approved; `20` = `"0.02%"` = `2.0 bps`; `40` = `"0.04%"` = `4.0 bps`; `100` = `"0.1%"`).
 
 ### 4.3 `stats-data.hyperliquid.xyz` Daily `builder_fills` CSV.lz4
 URL (always use HTTP **`GET`**):
@@ -366,3 +377,63 @@ Enforced at the **very top** of Cloudflare Worker `fetch()` before EVERY route (
 | Russia | `RU` | **BLOCKED (451)** | Retained conservatively (extensive OFAC sectoral/targeted sanctions, EO 14024) |
 | Belarus | `BY` | **BLOCKED (451)** | Retained conservatively (extensive OFAC targeted sanctions) |
 | Ukraine — Occupied Regions | `UA` + `43` (Crimea), `40` (Sevastopol), `14` (Donetsk), `09` (Luhansk) *(normalize `UA-43` → `43`)* | **BLOCKED (451)** | OFAC regional embargo *(non-occupied `UA` e.g. Kyiv allowed; optional strict mode may also block `23` Zaporizhzhia / `65` Kherson)* |
+
+---
+
+## 8. v3 TradingView Webhook Engine, `ApproveAgent` & Risk Guards
+
+### 8.1 `ApproveAgent` EIP-712 Spec & `extraAgents` Verification
+Verified against `hyperliquid-python-sdk` (`signing.py`) and official Hyperliquid docs (user-signed action; **cannot withdraw or transfer funds**):
+
+- **Domain**: `{ name: "HyperliquidSignTransaction", version: "1", chainId: parseInt(signatureChainId, 16), verifyingContract: "0x0000000000000000000000000000000000000000" }` (use connected wallet's active chain hex for `signatureChainId`).
+- **`primaryType`**: `"HyperliquidTransaction:ApproveAgent"`
+- **Exact field order**:
+  1. `{ name: "hyperliquidChain", type: "string" }` (`"Mainnet"` | `"Testnet"`)
+  2. `{ name: "agentAddress", type: "address" }` (strictly lowercase `0x...`)
+  3. `{ name: "agentName", type: "string" }` (format: `"afterbell valid_until <unix_ms>"`, max **180 days**; up to 3 named agents per main account)
+  4. `{ name: "nonce", type: "uint64" }` (matches outer POST `nonce`)
+- **Cryptographic Main-Wallet Key Rejection (`extraAgents`)**:
+  - Whenever a user registers an Agent Private Key for webhook execution, query `POST /info {"type":"extraAgents","user": mainWallet}`.
+  - Returns `[{"name": "...", "address": "0x...", "validUntil": <ms>}, ...]`.
+  - **MANDATORY**: reject unless **`derivedAddress !== mainWallet.toLowerCase()`** AND `derivedAddress` appears in `extraAgents` with `validUntil > Date.now()`.
+- **Storage Security**:
+  - Encrypt Agent Private Key in D1 using **`AES-256-GCM`** with Worker secret **`AGENT_KEY_ENC_MASTER`** (32-byte random base64; NEVER print/log/commit) and a fresh random **12-byte IV** per webhook.
+  - Store webhook bearer token **only as SHA-256 `token_hash`** (NEVER plaintext token in D1).
+
+### 8.2 TradingView Official Webhook Transport & Geo-Fence Split
+- **Official TradingView IPv4 Source Allowlist** (AWS `us-west-2`):
+  `52.89.214.238`, `34.212.75.30`, `54.218.53.128`, `52.32.178.7`
+- **Hard Transport Rules**: IPv4 only, ports **80** / **443** only, **`3 seconds` hard timeout** (return HTTP response `<3s`). Paid TV plan + 2FA required.
+- **Geo-Fence Split**:
+  - All user-facing & management routes (`/`, `/api/geo`, `/api/markets*`, `/api/webhooks`, `/api/webhooks/revoke`, `/api/webhooks/test`, `/api/audit`, `/api/kol/*`, `/verify_afterbell.py`) remain **100% HTTP 451** for `US`, `CA-ON`, and OFAC jurisdictions.
+  - Server-to-server **`POST /api/webhook/:token`** skips geo-blocking (because TradingView fires from US AWS `us-west-2`), authenticates strictly via SHA-256 `token_hash` (**HTTP `404`** on unknown/revoked), and enforces the official 4-IP allowlist when `strict_tv_ips = 1`.
+
+### 8.3 Alert JSON Payload Schema & 5 Mandatory Risk Guards
+Expected webhook JSON body (sent by **each user's own** TradingView Alert — zero 1-to-N server fan-out):
+```json
+{
+  "coin": "xyz:NVDA",
+  "side": "buy",
+  "sizeUsd": 250,
+  "orderType": "Alo",
+  "reduceOnly": false,
+  "price": 134.5,
+  "slippageBps": 50
+}
+```
+Mandatory pre-trade guard rejection codes (evaluated identically in `/api/webhooks/test` dry-run and live `/api/webhook/:token`):
+1. `BLOCKED_ORACLE_FREEZE` — target `scheduleGroup` is in holiday/weekend internal-pricing freeze (unless `reduceOnly: true` allowed by user setting).
+2. `BLOCKED_REDUCE_ONLY` — webhook configured reduce-only, non-reduce-only order rejected.
+3. `BLOCKED_CAP` — order notional exceeds `max_notional_usd`.
+4. `BLOCKED_WHITELIST` — `coin` not present in webhook's configured whitelist.
+5. `BLOCKED_RATE` — webhook exceeded `max_orders_per_hour`.
+
+### 8.4 TradingView Community Scripts House Rules
+For all public PineScript **`// @version=6`** open-source scripts (`tradingview-hyperliquid-webhook/pinescript/*.pine`):
+- **NO** promotional URLs, referral links, Discord/Telegram invites, or bot/SaaS solicitation inside PineScript code, comments, or published descriptions.
+- Keep scripts 100% pure educational open-source logic emitting generic JSON `alert()` payloads.
+
+### 8.5 v3 7-Day Hard Stop-Loss (Decision Gate)
+- **Deadline**: **`2026-12-30T18:30:00Z`**
+- **Pass Criteria**: **`>= 10` external wallets** with on-chain `maxBuilderFee > 0` (`ApproveBuilderFee`) **AND** **`> $100` net collected builder fees** (verified independently via `verify_afterbell.py` + `builder_fills` CSV).
+- **Domain Rule**: Stay on `$0` `https://afterbell.fastmesh.dev` until `> $0` net collected builder fees.
