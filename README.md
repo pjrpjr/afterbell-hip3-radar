@@ -1,0 +1,64 @@
+# afterbell-hip3-radar
+
+Open-source holiday oracle-freeze monitor, margin-mode auditor, protocol specification, and independent Hyperliquid `builder_fills` verifier for **HIP-3 `dex=xyz` (`trade.xyz`)** perpetual markets.
+
+- **Live Non-US Terminal**: https://afterbell.fastmesh.dev *(HTTP 451 enforced at Cloudflare edge for US, CA-ON, and OFAC jurisdictions)*
+- **Live Audit Endpoint**: https://afterbell.fastmesh.dev/api/audit
+- **Standalone Verifier**: https://afterbell.fastmesh.dev/verify_afterbell.py (`SHA-256: a9228a22e47e26490cf8750f6cf55843c89b6994ab352cbb870fd5b28b515e99`)
+- **External Geo-Fence Proof (2026-12-23)**: https://check-host.net/check-report/6288d920k501 (`15/15 PASS` — US-LA/DAL/NY, RU-MOW, IR-THR return `451`; CA-BC, SG, JP, HK, DE, GB, FR, CH, NL, UA-Kyiv return `200`; `CA-ON` & remaining OFAC regions verified in unit tests)
+
+## Contents
+
+| File | Description |
+|---|---|
+| `verify_afterbell.py` | Zero-dependency Python 3.9+ independent auditor (built-in pure-stdlib LZ4 Frame decoder, `builder_fills` CSV parser with self/wash-pair exclusion, `userAbstraction === "default"` check, HTTP 451 spoof-resistance probe, SHA-256 manifest) |
+| `docs/CONTRACT.md` | Single-source-of-truth Hyperliquid HIP-3 `dex=xyz` protocol specification (`assetId` formula, exact Growth Mode / Non-GM fees, EIP-712 `ApproveBuilderFee` & msgpack L1 Phantom Agent byte ordering, 2026-12-23..2027-01-05 holiday schedule, geo-fence policy) |
+| `docs/xyz_ticker_map.json` | All 159 `xyz:*` tickers (`140 active` / `19 delisted`) mapped to `{region, exposureRegion, exchange, assetClass, scheduleGroup, dualListingRef, fxConvertedOracle}` |
+| `LICENSE` | MIT License |
+
+## Why This Exists
+
+Traditional equity and futures venues close for holidays (Christmas Eve 2026-12-24 early closes: HKEX 04:00/04:10 UTC, LSE 12:30 UTC, Euronext 13:05 UTC, NYSE/Nasdaq 18:00 UTC, CME Equity 18:15 UTC, CME Energy/Metals/FX 18:45 UTC; Christmas Day 2026-12-25 closed everywhere except **TSE** and **SSE**) while 24/7 Hyperliquid HIP-3 perpetuals keep trading under internal orderbook-EMA pricing.
+
+`afterbell-hip3-radar` gives non-US APAC and European traders transparent, reproducible visibility into:
+
+1. **Exchange Close & Oracle-Freeze Countdowns** (NYSE/Nasdaq, CME Equity, CME Energy/Metals/FX, LSE, Euronext, HKEX, KRX, TSE, TWSE, SSE, NSE).
+2. **Per-Contract Growth Mode vs Standard Fee Status** (`134/140` active GM at `0.3 bps` maker / `0.9 bps` taker vs `6/140` active non-GM — `GOLD`, `MSTR`, `PURRDAT`, `STRC`, `BMNR`, `WULF` — at `3.0 bps` maker / `9.0 bps` taker; `148/159` total incl. 19 delisted; `deployerFeeScale = "1.0"`).
+3. **Margin-Mode Gap Exposure** (`118/140` active `noCross` + `22/140` active cross-capable; all `9` `strictIsolated` contracts are delisted).
+4. **Listed-Equity Clarity** (via Hyperliquid `perpAnnotation`: `xyz:ANT`, `xyz:SPCX`, `xyz:CBRS`, `xyz:QNT`, `xyz:SHEIN`, `xyz:PURRDAT`, `xyz:STRC`, `xyz:DRAM` are listed equities, NOT pre-IPO).
+5. **30-Day Real Settled Funding & Top-20 L2Book `$10k–$1M` Slippage Snapshots**.
+6. **Cryptographically Independent Builder-Fee Verification** (`verify_afterbell.py`).
+
+## Verify Independently (Zero Trust)
+
+```bash
+python3 verify_afterbell.py \
+  --endpoint https://afterbell.fastmesh.dev \
+  --days 7
+```
+
+Once a funded mainnet Builder address (`>= 100 USDC` Perps balance, `userAbstraction === "default"`) is active (`builderStatus === "active"` in `/api/audit`):
+
+```bash
+python3 verify_afterbell.py \
+  --builder 0xYOUR_PUBLISHED_BUILDER_ADDRESS \
+  --endpoint https://afterbell.fastmesh.dev \
+  --days 30
+```
+
+`verify_afterbell.py` independently queries `https://api.hyperliquid.xyz/info`, downloads daily `https://stats-data.hyperliquid.xyz/Mainnet/builder_fills/{builder_lower}/{YYYYMMDD}.csv.lz4` archives (14 cols, snake_case `builder_fee` in USD/USDC; uppercase builder returns HTTP 403; note `tid`/`oid`/`hash` live only on `/info` `userFills`), excludes self-fills/wash pairs, checks HTTP 451 geo-fence behavior, and writes a deterministic SHA-256 manifest. It exits non-zero whenever any verification gate is unmet — including honest `RC=1` (`MISSING_BUILDER_ADDRESS`) while in `pending_activation`.
+
+## Transparent Fee Disclosure
+
+- **Exchange / HIP-3 base fee** applies separately (Growth Mode tier 0: `0.3 bps` maker / `0.9 bps` taker; Non-GM tier 0: `3.0 bps` maker / `9.0 bps` taker; subject to user VIP/staking/referral discounts).
+- **AfterBell builder code**: `0.0 bps` on first `$50,000` cumulative volume per wallet; `1.0 bps` maker / `2.0 bps` taker thereafter (enforced on-chain via user EIP-712 `ApproveBuilderFee`, `maxFeeRate: "0.02%"`).
+- **KOL revenue share**: `40%` of net builder fees, reconciled strictly from Hyperliquid `builder_fills` CSV archives.
+- **Custody**: Zero custody. Private keys never leave the user's browser wallet.
+
+## Jurisdiction & Risk Notice
+
+Not available in the United States, Ontario (Canada), or OFAC comprehensively sanctioned jurisdictions (`CU`, `IR`, `KP`, `SY`, `RU`, `BY`, and occupied `UA` regions Crimea/Sevastopol/Donetsk/Luhansk). Perpetual futures carry high risk of total margin loss, particularly during holiday internal-oracle windows and exchange reopens. Nothing here is investment advice.
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
