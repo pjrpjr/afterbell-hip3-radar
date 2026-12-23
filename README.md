@@ -5,14 +5,14 @@ Open-source holiday oracle-freeze monitor, margin-mode auditor, protocol specifi
 - **Live Non-US Terminal**: https://afterbell.fastmesh.dev *(HTTP 451 enforced at Cloudflare edge for US, CA-ON, and OFAC jurisdictions)*
 - **Live Audit Endpoint**: https://afterbell.fastmesh.dev/api/audit
 - **Active Mainnet Builder Address**: `0x8c0734ece873c40c545bda3de6ca2f4eff5124fa` (`builderStatus: "active"`, `105.28 USDC` Perps, `userAbstraction: "disabled"` Standard/manual mode; baseline `builderRewards: "0.0"`)
-- **Standalone Verifier**: https://afterbell.fastmesh.dev/verify_afterbell.py (`SHA-256: 41bfeff41915f4e8f63dd88968fee0f52972dd521c622370ddf7627771aa2b6e`)
+- **Standalone Verifier**: https://afterbell.fastmesh.dev/verify_afterbell.py (`SHA-256: 2a635ec1afb4aa2fabd35f54d8565671ec7d5a165568e54e5a418848ac2aa7fc`)
 - **External Geo-Fence Proof (2026-12-23)**: https://check-host.net/check-report/6290d089k7c (`15/15 PASS` — US-LA/DAL/NY, RU-MOW, IR-THR return `451`; CA-BC, SG, JP, HK, DE, GB, FR, CH, NL, UA-Kyiv return `200`; `CA-ON` & remaining OFAC regions verified in unit tests)
 
 ## Contents
 
 | File | Description |
 |---|---|
-| `verify_afterbell.py` | Zero-dependency Python 3.9+ independent auditor (built-in pure-stdlib LZ4 Frame decoder, 14-col `builder_fills` CSV parser with self/wash-pair exclusion, `userAbstraction in ("default", "disabled")` check, HTTP 451 spoof-resistance probe, SHA-256 manifest) |
+| `verify_afterbell.py` | Zero-dependency Python 3.9+ independent auditor (built-in pure-stdlib LZ4 Frame decoder, 14-col `builder_fills` CSV parser with self/wash-pair exclusion, `userAbstraction in ("default", "disabled")` check, v2 fee gate `0 / 1.5 bps ($5k cap) / 0.015%`, HTTP 451 spoof-resistance probe, SHA-256 manifest) |
 | `docs/CONTRACT.md` | Single-source-of-truth Hyperliquid HIP-3 `dex=xyz` protocol specification (`assetId` formula, exact Growth Mode / Non-GM fees, EIP-712 `ApproveBuilderFee` & msgpack L1 Phantom Agent byte ordering, 2026-12-23..2027-01-05 holiday schedule, geo-fence policy) |
 | `docs/xyz_ticker_map.json` | All 159 `xyz:*` tickers (`140 active` / `19 delisted`) mapped to `{region, exposureRegion, exchange, assetClass, scheduleGroup, dualListingRef, fxConvertedOracle}` |
 | `LICENSE` | MIT License |
@@ -44,7 +44,7 @@ python3 verify_afterbell.py \
 ## Transparent Fee Disclosure
 
 - **Exchange / HIP-3 base fee** applies separately (Growth Mode tier 0: `0.3 bps` maker / `0.9 bps` taker; Non-GM tier 0: `3.0 bps` maker / `9.0 bps` taker; subject to user VIP/staking/referral discounts).
-- **AfterBell builder code** (`0x8c0734ece873c40c545bda3de6ca2f4eff5124fa`): `0.0 bps` on first `$50,000` cumulative volume per wallet; `1.0 bps` maker / `2.0 bps` taker thereafter (enforced on-chain via user EIP-712 `ApproveBuilderFee`, `maxFeeRate: "0.02%"`).
+- **AfterBell builder code** (`0x8c0734ece873c40c545bda3de6ca2f4eff5124fa`): **Maker (`Alo` Post-Only) `0.0 bps` forever** (`builder` omitted on-chain); **Taker / Crossing (`Market`, `Ioc`, `Gtc`) `0.0 bps` on first `$5,000` cumulative volume per wallet**, then **`1.5 bps` (`f=15`)** — 40% cheaper than Borsa's documented `2.5 bps` (`0.025%`). Enforced on-chain via user EIP-712 `ApproveBuilderFee` (`maxFeeRate: "0.015%"`). Note: `Gtc` orders may cross immediately as taker and incur taker builder fee after the `$5,000` cap; only `Alo` Post-Only guarantees `0.0 bps` maker.
 - **KOL revenue share**: `40%` of net builder fees, reconciled strictly from Hyperliquid `builder_fills` CSV archives.
 - **Custody**: Zero custody. Private keys never leave the user's browser wallet.
 

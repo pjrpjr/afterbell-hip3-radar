@@ -70,12 +70,12 @@ effectiveMakerBps = nativeMakerBps * scaleFactor * growthModeMult
 
 With live `s = 1.0` across all 159 `xyz` markets (`scaleFactor = 2.0`, `deployerShare = 50%` Hyperliquid / `50%` trade.xyz):
 
-| Market Mode | Count | Base Taker Fee | Base Maker Fee | AfterBell Builder Fee (after $50k promo) |
+| Market Mode | Count | Base Taker Fee | Base Maker Fee | AfterBell Builder Fee (Maker `Alo` / Taker after `$5k` promo) |
 |---|---|---|---|---|
-| **Growth Mode (`enabled`)** | **148 / 159** (`134` active) | **0.9 bps (`0.009%`)** | **0.3 bps (`0.003%`)** | `+2.0 bps` taker / `+1.0 bps` maker |
-| **Standard (Growth Mode off)** | **11 / 159** (`6` active) | **9.0 bps (`0.09%`)** | **3.0 bps (`0.03%`)** | `+2.0 bps` taker / `+1.0 bps` maker |
+| **Growth Mode (`enabled`)** | **148 / 159** (`134` active) | **0.9 bps (`0.009%`)** | **0.3 bps (`0.003%`)** | **`+0.0 bps` maker (`Alo`) / `+1.5 bps` taker (`f=15`)** |
+| **Standard (Growth Mode off)** | **11 / 159** (`6` active) | **9.0 bps (`0.09%`)** | **3.0 bps (`0.03%`)** | **`+0.0 bps` maker (`Alo`) / `+1.5 bps` taker (`f=15`)** |
 
-> **Transparency rule**: AfterBell Builder Code is **0.0 bps** on the first `$50,000` cumulative volume per user wallet, then **1.0 bps maker / 2.0 bps taker** (never exceeding user's signed `ApproveBuilderFee` ceiling). HIP-3 exchange/deployer base fees are charged directly by Hyperliquid and are **always displayed separately**. User VIP/staking/referral discounts reduce the base fee component on-chain.
+> **Transparency rule**: AfterBell Builder Code is **`0.0 bps` forever on Maker (`Alo` Post-Only)** orders (`builder` field omitted / `f=0` guaranteed on-chain), **`0.0 bps` on the first `$5,000` cumulative volume per user wallet** for Taker/Crossing orders (`Market`, `Ioc`, `Gtc`), and **`1.5 bps` (`f=15`, `0.015%`)** thereafter (40% cheaper than Borsa's `2.5 bps`, never exceeding user's signed `ApproveBuilderFee` ceiling of `"0.015%"`). **Honest `Gtc` disclosure**: `Gtc` limit orders may cross the book and execute as taker; only `Alo` (Post-Only) guarantees `0.0 bps` maker on-chain. **KOL Revenue Share**: `40%` of net collected builder fees (reconciled strictly from public `builder_fills` CSV). HIP-3 exchange/deployer base fees are charged directly by Hyperliquid and are **always displayed separately**. User VIP/staking/referral discounts reduce the base fee component on-chain.
 > Note: Under Growth Mode, maker rebates, tier volume contribution, and rate-limit credits are also scaled by `0.1×` (≥90% reduction).
 
 ### 1.5 Tick & Lot Size Precision Rules
@@ -115,7 +115,7 @@ Verified byte-for-byte against `hyperliquid-python-sdk/hyperliquid/utils/signing
   "primaryType": "HyperliquidTransaction:ApproveBuilderFee",
   "message": {
     "hyperliquidChain": "Mainnet",
-    "maxFeeRate": "0.02%",
+    "maxFeeRate": "0.015%",
     "builder": "0x<40-char-lowercase-hex>",
     "nonce": 1798035753000
   }
@@ -128,7 +128,7 @@ Verified byte-for-byte against `hyperliquid-python-sdk/hyperliquid/utils/signing
    - `action.signatureChainId` is a **lowercase hex string** (e.g. `"0xa4b1"` for Arbitrum One `42161`; Python SDK defaults to `"0x66eee"` Arbitrum Sepolia `421614` because Hyperliquid accepts any EVM chain ID for signing).
    - `domain.chainId` MUST equal the **integer** `parseInt(action.signatureChainId, 16)`.
    - **Browser wallet gotcha (MetaMask/Rabby)**: Browser wallets reject `eth_signTypedData_v4` if `domain.chainId` does not match the wallet's currently active chain! Follow `@nktkas/hyperliquid`: read the wallet's active `eth_chainId` (e.g. `"0xa4b1"`, `"0x1"`, etc.) and use that exact hex string for `signatureChainId` and its integer for `domain.chainId`.
-3. **`maxFeeRate` percentage format**: string ending in `%`. `"0.02%"` = `2.0 bps` (`0.0002` = `f: 20` tenths of a bp). Hard protocol ceilings: `"0.1%"` (perps, `f <= 100`), `"1%"` (spot, `f <= 1000`).
+3. **`maxFeeRate` percentage format**: string ending in `%`. `"0.015%"` = `1.5 bps` (`0.00015` = `f: 15` tenths of a bp — AfterBell's hard on-chain ceiling). Hard protocol ceilings: `"0.1%"` (perps, `f <= 100`), `"1%"` (spot, `f <= 1000`).
 4. **`builder` address**: MUST be **lowercase** `0x...` (`42` chars). Never sign with zero (`0x0000...`) or placeholder addresses (`0xdead...`, `0x1111...`, `0x1234...`).
 5. **Main wallet only**: Agent/API wallets CANNOT execute `approveBuilderFee` (rejected by Hyperliquid L1).
 6. **Outer POST body** to `POST https://api.hyperliquid.xyz/exchange`:
@@ -138,7 +138,7 @@ Verified byte-for-byte against `hyperliquid-python-sdk/hyperliquid/utils/signing
     "type": "approveBuilderFee",
     "signatureChainId": "0xa4b1",
     "hyperliquidChain": "Mainnet",
-    "maxFeeRate": "0.02%",
+    "maxFeeRate": "0.015%",
     "builder": "0x<lowercase>",
     "nonce": 1798035753000
   },
@@ -156,14 +156,13 @@ Verified byte-for-byte against `hyperliquid-python-sdk` (`signing.py`, `exchange
 
 ### 3.1 Order `builder` Object
 ```json
-"builder": { "b": "0x<40-char-lowercase-hex>", "f": 20 }
+"builder": { "b": "0x<40-char-lowercase-hex>", "f": 15 }
 ```
 - `b`: builder address (**strictly lowercase**).
 - `f`: **integer tenths of a basis point** (decibps):
   - `1` = `0.1 bps` = `0.001%`
-  - `10` = `1.0 bps` = `0.01%` (AfterBell maker after $50k promo)
-  - `20` = `2.0 bps` = `0.02%` (AfterBell taker after $50k promo)
-  - `0` = **OMIT the `builder` key completely** (do NOT send `{"b": ..., "f": 0}` and do NOT attach `0x0000...` when `pending_activation`!).
+  - `15` = `1.5 bps` = `0.015%` (AfterBell taker / crossing orders `Market`/`Ioc`/`Gtc` after `$5,000` cumulative volume)
+  - `0` = **OMIT the `builder` key completely** (AfterBell `Alo` Post-Only maker orders forever, AND all orders under `$5,000` cumulative volume; do NOT send `{"b": ..., "f": 0}` and do NOT attach `0x0000...` when `pending_activation`!).
   - Hard protocol max: `100` (`0.1%`) perps, `1000` (`1.0%`) spot.
 
 ### 3.2 CRITICAL: Exact Msgpack Key Ordering (INSERTION ORDER, NOT ALPHABETICAL!)
@@ -272,7 +271,7 @@ All monetary values are decimal strings denominated in **USDC** (USD).
 
 ### 4.2 `maxBuilderFee` Info Endpoint
 `POST https://api.hyperliquid.xyz/info` `{"type":"maxBuilderFee","user":"0x...","builder":"0x..."}`
-- Returns a **bare JSON integer** in **tenths of a basis point** (`0` = not approved; `20` = `"0.02%"` = `2.0 bps`; `100` = `"0.1%"`).
+- Returns a **bare JSON integer** in **tenths of a basis point** (`0` = not approved; `15` = `"0.015%"` = `1.5 bps`; `100` = `"0.1%"`).
 
 ### 4.3 `stats-data.hyperliquid.xyz` Daily `builder_fills` CSV.lz4
 URL (always use HTTP **`GET`**):

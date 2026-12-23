@@ -768,10 +768,20 @@ def check_endpoint(
             std_bps = audit_json.get("standardBuilderBps") or {}
             if audit_json.get("kolSharePct") != 40:
                 gaps.append(f"AUDIT_KOL_SHARE_MISMATCH: expected 40, got {audit_json.get('kolSharePct')}")
-            if audit_json.get("first50kPromoBps") != 0:
-                gaps.append(f"AUDIT_PROMO_BPS_MISMATCH: expected 0, got {audit_json.get('first50kPromoBps')}")
-            if std_bps.get("maker") != 1.0 or std_bps.get("taker") != 2.0:
-                gaps.append(f"AUDIT_STANDARD_BPS_MISMATCH: got {std_bps}")
+            if audit_json.get("makerAloBps") != 0:
+                gaps.append(f"AUDIT_MAKER_ALO_BPS_MISMATCH: expected 0, got {audit_json.get('makerAloBps')}")
+            if audit_json.get("takerPromoCapUsd") != 5000:
+                gaps.append(f"AUDIT_TAKER_PROMO_CAP_MISMATCH: expected 5000, got {audit_json.get('takerPromoCapUsd')}")
+            if audit_json.get("takerBuilderBps") != 1.5:
+                gaps.append(f"AUDIT_TAKER_BPS_MISMATCH: expected 1.5, got {audit_json.get('takerBuilderBps')}")
+            if audit_json.get("takerBuilderTenthsBps") != 15:
+                gaps.append(f"AUDIT_TAKER_TENTHS_BPS_MISMATCH: expected 15, got {audit_json.get('takerBuilderTenthsBps')}")
+            if audit_json.get("maxFeeRatePct") != "0.015%":
+                gaps.append(f"AUDIT_MAX_FEE_RATE_MISMATCH: expected '0.015%', got {audit_json.get('maxFeeRatePct')!r}")
+            if "first50kPromoBps" in audit_json:
+                gaps.append("AUDIT_STALE_50K_FIELD: legacy first50kPromoBps still present in /api/audit")
+            if std_bps and (std_bps.get("maker") != 0 or std_bps.get("taker") != 1.5):
+                gaps.append(f"AUDIT_STANDARD_BPS_MISMATCH: expected maker=0,taker=1.5, got {std_bps}")
             if builder and reported_builder and reported_builder.lower() != builder.lower():
                 gaps.append(
                     f"AUDIT_BUILDER_MISMATCH: --builder={builder} but /api/audit reports {reported_builder}"
@@ -784,7 +794,11 @@ def check_endpoint(
                 "http_status": audit_resp["status"],
                 "builder_address": reported_builder,
                 "builder_status": reported_status,
-                "first_50k_promo_bps": audit_json.get("first50kPromoBps"),
+                "maker_alo_bps": audit_json.get("makerAloBps"),
+                "taker_promo_cap_usd": audit_json.get("takerPromoCapUsd"),
+                "taker_builder_bps": audit_json.get("takerBuilderBps"),
+                "taker_builder_tenths_bps": audit_json.get("takerBuilderTenthsBps"),
+                "max_fee_rate_pct": audit_json.get("maxFeeRatePct"),
                 "standard_builder_bps": std_bps,
                 "kol_share_pct": audit_json.get("kolSharePct"),
             }
