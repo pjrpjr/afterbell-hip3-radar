@@ -4,14 +4,15 @@ Open-source holiday oracle-freeze monitor, margin-mode auditor, protocol specifi
 
 - **Live Non-US Terminal**: https://afterbell.fastmesh.dev *(HTTP 451 enforced at Cloudflare edge for US, CA-ON, and OFAC jurisdictions)*
 - **Live Audit Endpoint**: https://afterbell.fastmesh.dev/api/audit
-- **Standalone Verifier**: https://afterbell.fastmesh.dev/verify_afterbell.py (`SHA-256: a9228a22e47e26490cf8750f6cf55843c89b6994ab352cbb870fd5b28b515e99`)
-- **External Geo-Fence Proof (2026-12-23)**: https://check-host.net/check-report/6288d920k501 (`15/15 PASS` — US-LA/DAL/NY, RU-MOW, IR-THR return `451`; CA-BC, SG, JP, HK, DE, GB, FR, CH, NL, UA-Kyiv return `200`; `CA-ON` & remaining OFAC regions verified in unit tests)
+- **Active Mainnet Builder Address**: `0x8c0734ece873c40c545bda3de6ca2f4eff5124fa` (`builderStatus: "active"`, `105.28 USDC` Perps, `userAbstraction: "disabled"` Standard/manual mode; baseline `builderRewards: "0.0"`)
+- **Standalone Verifier**: https://afterbell.fastmesh.dev/verify_afterbell.py (`SHA-256: 41bfeff41915f4e8f63dd88968fee0f52972dd521c622370ddf7627771aa2b6e`)
+- **External Geo-Fence Proof (2026-12-23)**: https://check-host.net/check-report/6290d089k7c (`15/15 PASS` — US-LA/DAL/NY, RU-MOW, IR-THR return `451`; CA-BC, SG, JP, HK, DE, GB, FR, CH, NL, UA-Kyiv return `200`; `CA-ON` & remaining OFAC regions verified in unit tests)
 
 ## Contents
 
 | File | Description |
 |---|---|
-| `verify_afterbell.py` | Zero-dependency Python 3.9+ independent auditor (built-in pure-stdlib LZ4 Frame decoder, `builder_fills` CSV parser with self/wash-pair exclusion, `userAbstraction === "default"` check, HTTP 451 spoof-resistance probe, SHA-256 manifest) |
+| `verify_afterbell.py` | Zero-dependency Python 3.9+ independent auditor (built-in pure-stdlib LZ4 Frame decoder, 14-col `builder_fills` CSV parser with self/wash-pair exclusion, `userAbstraction in ("default", "disabled")` check, HTTP 451 spoof-resistance probe, SHA-256 manifest) |
 | `docs/CONTRACT.md` | Single-source-of-truth Hyperliquid HIP-3 `dex=xyz` protocol specification (`assetId` formula, exact Growth Mode / Non-GM fees, EIP-712 `ApproveBuilderFee` & msgpack L1 Phantom Agent byte ordering, 2026-12-23..2027-01-05 holiday schedule, geo-fence policy) |
 | `docs/xyz_ticker_map.json` | All 159 `xyz:*` tickers (`140 active` / `19 delisted`) mapped to `{region, exposureRegion, exchange, assetClass, scheduleGroup, dualListingRef, fxConvertedOracle}` |
 | `LICENSE` | MIT License |
@@ -33,25 +34,17 @@ Traditional equity and futures venues close for holidays (Christmas Eve 2026-12-
 
 ```bash
 python3 verify_afterbell.py \
+  --builder 0x8c0734ece873c40c545bda3de6ca2f4eff5124fa \
   --endpoint https://afterbell.fastmesh.dev \
   --days 7
 ```
 
-Once a funded mainnet Builder address (`>= 100 USDC` Perps balance, `userAbstraction === "default"`) is active (`builderStatus === "active"` in `/api/audit`):
-
-```bash
-python3 verify_afterbell.py \
-  --builder 0xYOUR_PUBLISHED_BUILDER_ADDRESS \
-  --endpoint https://afterbell.fastmesh.dev \
-  --days 30
-```
-
-`verify_afterbell.py` independently queries `https://api.hyperliquid.xyz/info`, downloads daily `https://stats-data.hyperliquid.xyz/Mainnet/builder_fills/{builder_lower}/{YYYYMMDD}.csv.lz4` archives (14 cols, snake_case `builder_fee` in USD/USDC; uppercase builder returns HTTP 403; note `tid`/`oid`/`hash` live only on `/info` `userFills`), excludes self-fills/wash pairs, checks HTTP 451 geo-fence behavior, and writes a deterministic SHA-256 manifest. It exits non-zero whenever any verification gate is unmet — including honest `RC=1` (`MISSING_BUILDER_ADDRESS`) while in `pending_activation`.
+`verify_afterbell.py` independently queries `https://api.hyperliquid.xyz/info`, downloads daily `https://stats-data.hyperliquid.xyz/Mainnet/builder_fills/{builder_lower}/{YYYYMMDD}.csv.lz4` archives (14 cols, snake_case `builder_fee` in USD/USDC; uppercase builder returns HTTP 403; note `tid`/`oid`/`hash` live only on `/info` `userFills`), excludes self-fills/wash pairs, checks HTTP 451 geo-fence behavior, and writes a deterministic SHA-256 manifest. It exits non-zero whenever any verification gate is unmet — including honest `RC=1` on fresh launch day when `referral_rewards = 0.0` and `0` external wallets have traded yet.
 
 ## Transparent Fee Disclosure
 
 - **Exchange / HIP-3 base fee** applies separately (Growth Mode tier 0: `0.3 bps` maker / `0.9 bps` taker; Non-GM tier 0: `3.0 bps` maker / `9.0 bps` taker; subject to user VIP/staking/referral discounts).
-- **AfterBell builder code**: `0.0 bps` on first `$50,000` cumulative volume per wallet; `1.0 bps` maker / `2.0 bps` taker thereafter (enforced on-chain via user EIP-712 `ApproveBuilderFee`, `maxFeeRate: "0.02%"`).
+- **AfterBell builder code** (`0x8c0734ece873c40c545bda3de6ca2f4eff5124fa`): `0.0 bps` on first `$50,000` cumulative volume per wallet; `1.0 bps` maker / `2.0 bps` taker thereafter (enforced on-chain via user EIP-712 `ApproveBuilderFee`, `maxFeeRate: "0.02%"`).
 - **KOL revenue share**: `40%` of net builder fees, reconciled strictly from Hyperliquid `builder_fills` CSV archives.
 - **Custody**: Zero custody. Private keys never leave the user's browser wallet.
 

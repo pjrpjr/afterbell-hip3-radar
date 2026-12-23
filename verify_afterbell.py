@@ -940,7 +940,8 @@ def main(argv: List[str]) -> int:
                     f"INSUFFICIENT_BUILDER_BALANCE: Perps accountValue={acct_val} USDC < {args.min_balance} USDC"
                 )
 
-        # 2b) userAbstraction (must be "default" / Standard manual mode for builders)
+        # 2b) userAbstraction (must be "default" or "disabled" -> Standard/manual mode for builders;
+        # live-verified: HyperDash uses "default", Phantom uses "disabled")
         ua_data, ua_resp = hl_info_post(
             {"type": "userAbstraction", "user": builder_lower},
             out_dir,
@@ -952,11 +953,15 @@ def main(argv: List[str]) -> int:
             gaps.append(f"HL_USER_ABSTRACTION_QUERY_FAIL: {ua_resp['error'] or ua_data}")
             checks["builder_abstraction_mode"] = {"pass": False, "value": ua_data}
         else:
-            pass_ua = ua_mode == "default"
-            checks["builder_abstraction_mode"] = {"pass": pass_ua, "value": ua_mode, "required": "default"}
+            pass_ua = ua_mode in ("default", "disabled")
+            checks["builder_abstraction_mode"] = {
+                "pass": pass_ua,
+                "value": ua_mode,
+                "required": ["default", "disabled"],
+            }
             if not pass_ua:
                 gaps.append(
-                    f"BUILDER_WRONG_ABSTRACTION_MODE: userAbstraction='{ua_mode}' (required 'default' Standard mode)"
+                    f"BUILDER_WRONG_ABSTRACTION_MODE: userAbstraction='{ua_mode}' (required 'default' or 'disabled' Standard mode)"
                 )
 
         # 3) maxBuilderFee across provided external wallets

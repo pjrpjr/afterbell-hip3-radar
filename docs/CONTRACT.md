@@ -339,10 +339,11 @@ Standard winter DST offsets active throughout this window: **ET = UTC−5**, **C
 ## 6. Builder Account Eligibility Prerequisites
 
 1. **Minimum Perps Balance**: Builder address MUST hold **`>= 100 USDC`** in perpetuals account value (`clearinghouseState.marginSummary.accountValue >= 100`).
-2. **Account Abstraction Mode**: Builder address MUST use **Standard (manual)** mode (`POST /info {"type":"userAbstraction","user":"0x..."}` returns **`"default"`** — verified on active mainnet builder HyperDash). Do NOT put the Builder fee-collecting address into Unified or Portfolio Margin mode; **end users** trading via the frontend MAY use Unified / Portfolio Margin accounts seamlessly.
+2. **Account Abstraction Mode**: Builder address MUST use **Standard (manual)** mode — `POST /info {"type":"userAbstraction","user":"0x..."}` returns either **`"default"`** or **`"disabled"`** (both denote Manual/Standard mode per official Hyperliquid docs; verified live on HyperDash → `"default"` and AfterBell's Builder `0x8c0734ece873c40c545bda3de6ca2f4eff5124fa` → `"disabled"`). Do NOT put the Builder fee-collecting address into `"unifiedAccount"` or `"portfolioMargin"` mode; **end users** trading via the frontend MAY use Unified / Portfolio Margin accounts seamlessly.
 3. **User Active Builder Approval Limit**: max **10** active builder approvals per user wallet.
 4. **Hard Fee Caps**: `0.1%` (`10.0 bps`, `f <= 100`) perps; `1.0%` (`100.0 bps`, `f <= 1000`) spot.
-5. **Honest `pending_activation` State**: Until a real, funded, `"default"`-mode Builder `0x...` address (`>= 100 USDC` Perps value) is configured in Worker env `BUILDER_ADDRESS`, `/api/audit` MUST report `builderStatus: "pending_activation"` and the UI MUST disable live `ApproveBuilderFee` / builder-tagged orders (preview `0 bps`, zero placeholder addresses).
+5. **Active vs `pending_activation` Gate**: Until a real, funded (`>= 100 USDC` Perps value), Manual/Standard-mode (`"default"` or `"disabled"`) Builder `0x...` address is configured in Worker env `BUILDER_ADDRESS`, `/api/audit` MUST report `builderStatus: "pending_activation"` and the UI MUST disable live `ApproveBuilderFee` / builder-tagged orders (preview `0 bps`, zero placeholder addresses).
+   - **AfterBell Live Mainnet Builder** (verified `2026-12-23T17:26Z`): `0x8c0734ece873c40c545bda3de6ca2f4eff5124fa` — `accountValue = 105.28 USDC` (`withdrawable = 105.28`, `0` open positions), `userAbstraction = "disabled"` (Manual/Standard mode), baseline `builderRewards = "0.0"`.
 
 ---
 
